@@ -14,8 +14,8 @@ mismatch). Always run tests with an nvm Node, e.g.:
 ~/.nvm/versions/node/v22.21.0/bin/node tests/run.js
 ```
 
-All 7 suites must pass: content-smoke, integrity, overlay-parity, policy,
-popup-smoke, visibility, worker-smoke. The `integrity` suite now includes a
+All 9 suites must pass: content-smoke, integrity, lambda-proxy,
+overlay-parity, policy, popup-smoke, viewer-smoke, visibility, worker-smoke. The `integrity` suite now includes a
 guard that global `.hidden` is the last `display` rule in `popup/popup.css` —
 do not weaken or skip it.
 
@@ -44,7 +44,7 @@ CHROME_BIN=/path/to/chrome node tests/browser/extension.test.js
 - `git status --short`, `git diff --staged` — every hunk must be intentional.
 - `manifest.json` permissions must stay `["storage", "activeTab", "tabs",
   "scripting", "alarms"]` unless a store review note is explicitly requested.
-- Network hosts stay `api.lemonsqueezy.com` + `pdf-dark.com` (guarded by
+- Network hosts stay `api.pdf-dark.com` + `pdf-dark.com` (guarded by
   `integrity.test.js`). No new CDNs, webfonts, or endpoints.
 - Never delete dev tooling (e.g. debug billing section) as "dead code"
   without asking — hidden-behind-a-flag is not dead.

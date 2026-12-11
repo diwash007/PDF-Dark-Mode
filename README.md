@@ -41,7 +41,7 @@ I had to read a bunch of PDFs at night during exams. Black text on a white backg
   - AMOLED
 - Per-site allow/block rules
 - Per-site overlay area presets
-- Lemon Squeezy license key activation and validation
+- License key activation and validation (via `api.pdf-dark.com`)
 - Future premium productivity and customization features
 
 Pro is a **one-time purchase**. There is no subscription and no renewal, and a
@@ -49,12 +49,11 @@ purchased license covers Pro features added in later versions.
 
 ## Pro License Validation Policy
 
-- Pro access is activated using a Lemon Squeezy license key.
-- License status is validated automatically in the background (no manual validate step in popup).
-- Validation is throttled to periodic checks (about every 24 hours), not on every popup open.
+- Pro access is activated using a license key.
+- Active Lifetime licenses are preserved locally without ongoing background revocation checks.
+- For non-lifetime licenses, status is validated automatically in the background (about every 24 hours).
 - Stale-while-revalidate behavior is used: if a previously active license is stored locally, Pro remains available while background validation runs.
-- If Lemon Squeezy reports the license as invalid or inactive (for example after a refund or chargeback), Pro access is removed on the next successful validation.
-- Network failures never revoke Pro. Access is only withdrawn when Lemon Squeezy explicitly rejects the key.
+- Network failures never revoke Pro. Access is only withdrawn when the license server explicitly rejects a non-lifetime key.
 
 ## Privacy
 
@@ -65,8 +64,8 @@ Current analytics functionality is:
 - stored on-device
 - not sent to external servers
 
-The extension makes exactly one network request, and only when you activate or
-revalidate a license: `api.lemonsqueezy.com`. There are no analytics endpoints,
+The extension makes network requests only when you activate or revalidate a
+license: `api.pdf-dark.com`. There are no analytics endpoints,
 no CDNs and no webfonts — everything the UI needs is bundled, so the popup and
 the instruction pages work offline and leak nothing to third parties.
 

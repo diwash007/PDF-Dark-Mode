@@ -723,7 +723,7 @@ function normalizeLicenseKey(value) {
 
 /*
  * Coarse browser + OS tag ("family-os") for the license instance label, so
- * Pro usage can be split by browser in the Lemon dashboard. Best-effort and
+ * Pro usage can be split by browser in the license dashboard. Best-effort and
  * time-boxed: a hung isBrave() must never wedge the Activate button (the
  * worker falls back to "unknown-unknown" anyway). Silent — disclosed in the
  * privacy policy instead of in-UI.

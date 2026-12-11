@@ -573,6 +573,10 @@ async function main() {
 
     assert.equal(response?.ok, true, "activation must succeed");
     const activateCall = calls.fetches.find((f) => /\/activate$/.test(f.url));
+    assert.ok(
+      activateCall.url.startsWith("https://api.pdf-dark.com/license/"),
+      "activation must call the first-party license gateway"
+    );
     const sentName = JSON.parse(activateCall.init.body).instance_name;
     assert.match(
       sentName,
@@ -581,6 +585,64 @@ async function main() {
     );
     assert.equal(store.billing.browser, "brave-macos", "browser must persist on billing");
     assert.equal(store.billing.instanceName, sentName, "stored name must match the sent name");
+  }
+
+  /* --------------------------------------- lifetime freeze & fail-open */
+
+  {
+    // Existing active Lifetime users (including legacy Lemon Squeezy keys)
+    // are frozen active — background startup/alarms must make 0 network calls.
+    const { calls, fire, store } = boot({
+      syncState: {
+        billing: {
+          source: "lemon-license",
+          plan: "lifetime",
+          status: "active",
+          licenseKey: "LEGACY-LS-KEY",
+          instanceId: "inst-legacy",
+          lastValidationAttemptAt: "2020-01-01T00:00:00.000Z",
+        },
+      },
+    });
+    await fire("onStartup");
+    await settle();
+    await settle();
+
+    assert.equal(calls.fetches.length, 0, "active lifetime licenses must not trigger background revalidation");
+    assert.equal(store.billing.status, "active", "active lifetime status must remain active");
+    assert.equal(store.billing.plan, "lifetime", "active lifetime plan must remain lifetime");
+  }
+
+  {
+    // Post-migration: a legacy install (old Lemon instance ID, stored as "pro"
+    // because Lemon's variant was "Default") validates through the gateway,
+    // which returns a new Creem instance ID and top-level variant_name.
+    const { calls, fire, store } = boot({
+      syncState: {
+        billing: {
+          source: "lemon-license",
+          plan: "pro",
+          status: "active",
+          licenseKey: "LEGACY-LS-KEY",
+          instanceId: "ls-old-instance",
+          instanceName: "pdf-dark-mode-chrome-macos-abc123",
+        },
+      },
+      licenseResponse: { valid: true, status: "active", instance_id: "creem-new-instance", variant_name: "lifetime" },
+    });
+    let response = null;
+    await fire("onMessage", { type: "license-validate" }, {}, (r) => {
+      response = r;
+    });
+    await settle();
+    await settle();
+
+    assert.equal(response?.ok, true, "legacy validate must succeed");
+    const sent = JSON.parse(calls.fetches.find((f) => /\/validate$/.test(f.url)).init.body);
+    assert.equal(sent.instance_id, "ls-old-instance", "validate must send the stored instance ID");
+    assert.equal(sent.instance_name, "pdf-dark-mode-chrome-macos-abc123", "validate must send the stored instance name");
+    assert.equal(store.billing.instanceId, "creem-new-instance", "a replacement instance ID must be stored");
+    assert.equal(store.billing.plan, "lifetime", "top-level variant_name must resolve to lifetime");
   }
 
   {
