@@ -10,7 +10,7 @@ importScripts("scripts/core.js");
 const core = globalThis.PDFDarkModeCore;
 
 const ANALYTICS_RETENTION_DAYS = 35;
-const LEMON_LICENSE_API_BASE = "https://api.lemonsqueezy.com/v1/licenses";
+const LICENSE_API_BASE = "https://api.pdf-dark.com/license";
 const VALIDATION_INTERVAL_HOURS = 24;
 const LICENSE_REQUEST_TIMEOUT_MS = 15000;
 const LICENSE_ALARM = "licenseValidation";
@@ -502,7 +502,7 @@ async function activateLicenseFlow(inputKey, browserTag) {
     return { ok: false, error: "Please enter a valid license key." };
   }
 
-  // Browser family + OS for the Lemon instance label (Pro-by-browser
+  // Browser family + OS for the license instance label (Pro-by-browser
   // reporting). Re-validated here — never trust the sender — and falling
   // back to unknown-unknown keeps activation working when detection failed.
   const browser = core.sanitizeBrowserTag(browserTag) || "unknown-unknown";
@@ -511,7 +511,7 @@ async function activateLicenseFlow(inputKey, browserTag) {
   const instanceName = billing.instanceName || generateInstanceName(browser);
 
   const activation = extractActivationData(
-    await postLemonLicenseRequest("activate", {
+    await postLicenseRequest("activate", {
       license_key: licenseKey,
       instance_name: instanceName,
     })
@@ -520,7 +520,7 @@ async function activateLicenseFlow(inputKey, browserTag) {
   if (!activation.ok) {
     const failedBilling = {
       ...billing,
-      source: "lemon-license",
+      source: "license-gateway",
       plan: "free",
       status: "inactive",
       licenseKey,
@@ -538,12 +538,12 @@ async function activateLicenseFlow(inputKey, browserTag) {
   if (!instanceId) {
     return {
       ok: false,
-      error: "License activated but no instance ID was returned by Lemon Squeezy.",
+      error: "License activated but no instance ID was returned by the license server.",
     };
   }
 
   const validation = extractValidationData(
-    await postLemonLicenseRequest("validate", {
+    await postLicenseRequest("validate", {
       license_key: licenseKey,
       instance_id: instanceId,
     })
@@ -552,7 +552,7 @@ async function activateLicenseFlow(inputKey, browserTag) {
   if (!validation.valid) {
     const invalidBilling = {
       ...billing,
-      source: "lemon-license",
+      source: "license-gateway",
       plan: "free",
       status: "inactive",
       licenseKey,
@@ -570,7 +570,7 @@ async function activateLicenseFlow(inputKey, browserTag) {
   const now = new Date().toISOString();
   const nextBilling = {
     ...billing,
-    source: "lemon-license",
+    source: "license-gateway",
     status: "active",
     plan: resolvePlanFromValidation(validation),
     licenseKey,
@@ -596,23 +596,27 @@ async function validateStoredLicenseFlow() {
     return { ok: false, error: "No license key found. Enter and activate your key first." };
   }
   if (!billing.instanceId) {
-    return { ok: false, error: "No Lemon Squeezy instance ID found. Activate the license again." };
+    return { ok: false, error: "No license instance ID found. Activate the license again." };
   }
 
   await setSyncValue("billing", { ...billing, lastValidationAttemptAt: attemptAt });
 
   try {
     const validation = extractValidationData(
-      await postLemonLicenseRequest("validate", {
+      await postLicenseRequest("validate", {
         license_key: licenseKey,
         instance_id: billing.instanceId,
+        // Lets the gateway issue a Creem instance for installs that still hold a
+        // pre-migration (Lemon Squeezy) instance ID.
+        instance_name: billing.instanceName || generateInstanceName(billing.browser),
       })
     );
 
     const isValid = validation.valid;
     const nextBilling = {
       ...billing,
-      source: "lemon-license",
+      instanceId: (isValid && validation.instanceId) || billing.instanceId,
+      source: billing.source || "license-gateway",
       status: isValid ? "active" : "inactive",
       plan: isValid ? resolvePlanFromValidation(validation) : "free",
       licenseStatus: isValid ? "valid" : "invalid",
@@ -641,6 +645,10 @@ async function revalidateStoredLicenseIfNeeded() {
 
   if (!billing.licenseKey || !billing.instanceId) return;
 
+  // Lifetime licenses already activated are permanent: never revoke them on
+  // background revalidation (protects buyers through the Creem migration).
+  if (billing.status === "active" && billing.plan === "lifetime") return;
+
   const due =
     !billing.lastValidationAttemptAt ||
     isOlderThanHours(billing.lastValidationAttemptAt, VALIDATION_INTERVAL_HOURS);
@@ -651,10 +659,10 @@ async function revalidateStoredLicenseIfNeeded() {
   } catch (error) {
     console.error("PDF Dark Mode: automatic license validation failed", error);
 
-    // Only revoke when Lemon Squeezy explicitly rejected the licence. Network
-    // failures and timeouts must never cost a paying user their Pro features.
+    // Only revoke when the license server explicitly rejected the licence. Network
+    // failures, timeouts, and 5xx errors must never cost a paying user their Pro features.
     const message = error?.message || "";
-    const isPermanent = /instance.*not found|invalid|deactivated|revoked/i.test(message);
+    const isPermanent = /instance.*not found|license.*invalid|deactivated|revoked/i.test(message);
     if (!isPermanent) return;
 
     await setSyncValue("billing", {
@@ -680,10 +688,10 @@ function isOlderThanHours(timestamp, hours) {
   return Date.now() - millis > hours * 60 * 60 * 1000;
 }
 
-async function postLemonLicenseRequest(endpoint, payload) {
+async function postLicenseRequest(endpoint, payload) {
   let response;
   try {
-    response = await fetch(`${LEMON_LICENSE_API_BASE}/${endpoint}`, {
+    response = await fetch(`${LICENSE_API_BASE}/${endpoint}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(payload),
@@ -758,11 +766,13 @@ function extractValidationData(payload) {
     error: valid ? "" : extractErrorMessage(payload, "License key is invalid or inactive."),
     status: licenseStatus || (valid ? "active" : ""),
     variantName: extractVariantName(payload),
+    instanceId: payload?.instance_id || "",
   };
 }
 
 function extractVariantName(payload) {
   return (
+    payload?.variant_name ||
     payload?.meta?.variant_name ||
     payload?.data?.variant_name ||
     payload?.data?.attributes?.variant_name ||

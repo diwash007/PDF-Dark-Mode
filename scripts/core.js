@@ -112,7 +112,7 @@
 
   /*
    * Coarse browser + OS detection for license instance labels (so Pro usage
-   * can be split by browser in the Lemon dashboard). Deliberately family +
+   * can be split by browser in the license dashboard). Deliberately family +
    * OS only — never versions or raw UA strings. Pure and total: unknown
    * input yields "unknown-unknown", and only allowlisted tokens ever come
    * out, so the result is safe to embed in an instance name.

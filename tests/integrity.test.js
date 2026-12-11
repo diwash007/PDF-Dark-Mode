@@ -153,8 +153,8 @@ check("the only network endpoint is the licence API", () => {
       .forEach((url) => endpoints.add(new URL(url.replace(/[.,;]$/, "")).host));
   });
 
-  // pdf-dark.com is opened in a tab on user click, not fetched.
-  const allowed = new Set(["api.lemonsqueezy.com", "pdf-dark.com"]);
+  // pdf-dark.com is opened in a tab on user click; api.pdf-dark.com is the license gateway.
+  const allowed = new Set(["api.pdf-dark.com", "pdf-dark.com"]);
   endpoints.forEach((host) => {
     assert.ok(allowed.has(host), `unexpected network host: ${host}`);
   });
