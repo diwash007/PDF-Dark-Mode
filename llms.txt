@@ -16,7 +16,7 @@
 - Darkness + contrast sliders; Sepia and AMOLED modes (Pro).
 - Per-site allow/block rules and saved overlay areas (Pro).
 - Experimental full-dark pdf.js viewer (beta) for PDFs the overlay cannot reach.
-- Pro is a one-time $9.99 payment via Lemon Squeezy. No subscription, no account.
+- Pro is a one-time $9.99 payment via Creem. No subscription, no account.
 
 ## Guides
 

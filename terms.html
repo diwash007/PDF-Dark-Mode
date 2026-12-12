@@ -115,7 +115,7 @@
   <div class="container">
     <div class="card">
       <h1>Terms and Conditions</h1>
-      <p class="updated">Last updated: May 15, 2026</p>
+      <p class="updated">Last updated: December 11, 2026</p>
 
       <p>
         These Terms and Conditions govern your use of the PDF Dark Mode browser extension, website, and related services. By using PDF Dark Mode, you agree to these terms.
@@ -161,7 +161,7 @@
       </p>
 
       <p>
-        Payments may be processed through third-party payment providers including Lemon Squeezy, Paddle, Dodo Payments, Stripe, or similar platforms.
+        Pro payments are processed by Creem as the merchant of record. Purchases made before December 2026 were processed by Lemon Squeezy.
       </p>
 
       <p>
@@ -172,11 +172,11 @@
       <h2>Pro License Validation Policy</h2>
 
       <ul>
-        <li>Pro access is activated using a Lemon Squeezy license key.</li>
-        <li>License status is validated automatically in the background (no manual validate step in popup).</li>
-        <li>Validation is throttled to periodic checks (about every 24 hours), not on every popup open.</li>
-        <li>Stale-while-revalidate behavior is used: if a previously active license is stored locally, Pro remains available while background validation runs.</li>
-        <li>If Lemon Squeezy reports the license as invalid or inactive (for example after a refund or chargeback), Pro access is removed on the next successful validation.</li>
+        <li>Pro access is activated using the license key from your purchase. Pro is sold through Creem; keys bought earlier through Lemon Squeezy keep working with the same code.</li>
+        <li>Licenses are checked through our license server at <code>api.pdf-dark.com</code>, which verifies them with Creem.</li>
+        <li>A lifetime license is checked when you activate it and is not re-checked in the background.</li>
+        <li>If the license server can't be reached, Pro stays enabled. A failed connection never removes a paid license.</li>
+        <li>If a purchase is refunded or charged back, its license may be disabled, after which it can no longer be activated.</li>
       </ul>
 
       <h2>Refund Policy</h2>
