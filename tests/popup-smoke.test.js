@@ -144,7 +144,7 @@ function buildContext(billing, opts = {}) {
       executeScript: () => Promise.resolve([{ result: { width: 1200, height: 800 } }]),
     },
     commands: {
-      getAll: (cb) => cb([{ name: "run-dark-mode", shortcut: "Ctrl+Shift+1" }]),
+      getAll: (cb) => cb(opts.commands || [{ name: "run-dark-mode", shortcut: "Ctrl+Shift+1" }]),
     },
     extension: {
       isAllowedFileSchemeAccess: (cb) => cb(true),
@@ -175,6 +175,7 @@ function buildContext(billing, opts = {}) {
       open: () => {},
     },
   };
+  if (opts.navigator) context.navigator = opts.navigator;
   context.globalThis = context;
   context.window.document = documentStub;
 
@@ -391,6 +392,53 @@ async function main() {
       true,
       "dismissed readers must not see the review nudge"
     );
+  }
+
+  /* ------------------------------------------------------- shortcut hint */
+
+  const clickEvent = () => {
+    const ev = { prevented: false, stopped: false };
+    ev.preventDefault = () => { ev.prevented = true; };
+    ev.stopPropagation = () => { ev.stopped = true; };
+    return ev;
+  };
+
+  {
+    // Shortcut bound: the hint is plain text and clicks fall through to the toggle.
+    const { getById, tabsCreated } = await run(null, "shortcut-bound");
+    const hint = getById("shortcutHint");
+    assert.equal(hint.classList.contains("is-unset"), false);
+    const ev = clickEvent();
+    await hint.dispatch("click", ev);
+    assert.equal(ev.stopped, false, "a bound hint must not swallow the toggle click");
+    assert.equal(tabsCreated.length, 0);
+  }
+
+  {
+    // No shortcut (key taken by another extension): the hint opens the shortcuts page.
+    const { getById, tabsCreated } = await run(null, "shortcut-unset", {
+      commands: [{ name: "run-dark-mode", shortcut: "" }],
+    });
+    const hint = getById("shortcutHint");
+    assert.equal(hint.textContent, "No shortcut set");
+    assert.equal(hint.classList.contains("is-unset"), true);
+    const ev = clickEvent();
+    await hint.dispatch("click", ev);
+    assert.equal(ev.stopped, true, "clicking the unset hint must not also toggle dark mode");
+    assert.deepEqual(tabsCreated.map((t) => t.url), ["chrome://extensions/shortcuts"]);
+  }
+
+  {
+    // Edge gets its own shortcuts page.
+    const { getById, tabsCreated } = await run(null, "shortcut-unset-edge", {
+      commands: [{ name: "run-dark-mode", shortcut: "" }],
+      navigator: {
+        userAgentData: { brands: [{ brand: "Microsoft Edge" }, { brand: "Chromium" }] },
+        userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0 Edg/140.0",
+      },
+    });
+    await getById("shortcutHint").dispatch("click", clickEvent());
+    assert.deepEqual(tabsCreated.map((t) => t.url), ["edge://extensions/shortcuts"]);
   }
 
   console.log("popup-smoke: popup.js initialises cleanly for free and Pro, all ids resolve");

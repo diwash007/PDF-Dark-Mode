@@ -494,7 +494,7 @@ async function main() {
       record("popup toggle shows a text state", !!ui.toggleLabel, JSON.stringify(ui.toggleLabel));
       record(
         "shortcut hint is populated from the commands API",
-        typeof ui.shortcut === "string" && /Shift/.test(ui.shortcut),
+        typeof ui.shortcut === "string" && /Shift|⇧/.test(ui.shortcut),
         JSON.stringify(ui.shortcut)
       );
       record(

@@ -373,7 +373,38 @@ function renderToggleState() {
  * Show the shortcut the user actually has bound. This used to be hardcoded to
  * "Command + Shift + 1", which is wrong on Windows and Linux, and wrong for
  * anyone who rebound it in chrome://extensions/shortcuts.
+ *
+ * The browser only assigns the suggested key on install, and only if no other
+ * extension holds it, so "No shortcut set" is common. In that state the hint
+ * links to the browser's shortcuts page.
  */
+function shortcutsPageUrl() {
+  let brands = [];
+  try {
+    brands = globalThis.navigator?.userAgentData?.brands || [];
+  } catch {
+    brands = [];
+  }
+  const userAgent = globalThis.navigator?.userAgent || "";
+  const { family } = core.detectBrowser({ brands, userAgent });
+  return family === "edge" ? "edge://extensions/shortcuts" : "chrome://extensions/shortcuts";
+}
+
+if (shortcutHint) {
+  // The hint sits inside the toggle button. Only take over the click when no
+  // shortcut is set; otherwise it toggles dark mode like the rest of the button.
+  shortcutHint.addEventListener("click", (event) => {
+    if (!shortcutHint.classList.contains("is-unset")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    try {
+      Promise.resolve(chrome.tabs.create({ url: shortcutsPageUrl() })).catch(() => {});
+    } catch {
+      /* nothing else to fall back to */
+    }
+  });
+}
+
 function renderShortcutHint() {
   if (!shortcutHint || !chrome.commands?.getAll) return;
 
@@ -386,9 +417,10 @@ function renderShortcutHint() {
     shortcutHint.textContent = binding
       ? binding.split("+").join(" + ")
       : "No shortcut set";
+    shortcutHint.classList.toggle("is-unset", !binding);
     shortcutHint.title = binding
       ? "Keyboard shortcut for toggling dark mode"
-      : "Set one in chrome://extensions/shortcuts";
+      : "Click to set a keyboard shortcut";
   });
 }
 
