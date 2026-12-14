@@ -942,22 +942,15 @@
         { passive: false }
       );
     }
+    watchSystemTheme();
     if (chrome.storage?.onChanged?.addListener) {
       chrome.storage.onChanged.addListener((changes, areaName) => {
         if (areaName !== "sync") return;
         if (changes.billing) refreshEntitlement();
-        if (changes.active) {
-          state.darkEnabled = changes.active.newValue !== false;
-          try {
-            if (typeof sessionStorage !== "undefined" && sessionStorage?.setItem) {
-              sessionStorage.setItem("__pdm_viewer_dark", String(state.darkEnabled));
-            }
-          } catch {
-            /* ignore */
-          }
-          applyFilter();
-          syncChrome();
-          syncControls();
+        if (changes.active || changes.followSystemTheme) {
+          getSyncState(["active", "followSystemTheme"]).then((stored) => {
+            setDarkFromSettings(resolveDarkSetting(stored));
+          });
         }
         if (changes.mode) {
           state.mode = enforceAllowedMode(changes.mode.newValue);
@@ -1041,6 +1034,7 @@
     try {
       const stored = await getSyncState([
         "active",
+        "followSystemTheme",
         "strength",
         "contrast",
         "mode",
@@ -1058,8 +1052,8 @@
       }
       if (savedDark !== null) {
         state.darkEnabled = savedDark === "true";
-      } else if (stored.active !== undefined) {
-        state.darkEnabled = stored.active !== false;
+      } else if (stored.active !== undefined || stored.followSystemTheme === true) {
+        state.darkEnabled = resolveDarkSetting(stored);
       }
       if (stored.smartImages !== undefined) {
         state.smartImages = stored.smartImages !== false;
@@ -2168,6 +2162,53 @@
     } catch {
       return false;
     }
+  }
+
+  /*
+   * Global dark on/off for the viewer: the stored switch, or the system theme
+   * while "Follow system theme" is on (see core.resolveActive).
+   */
+  function resolveDarkSetting(stored) {
+    const values = stored || {};
+    if (!core?.resolveActive) return values.active !== false;
+    return core.resolveActive({
+      active: values.active,
+      followSystemTheme: values.followSystemTheme,
+      systemDark: core.systemPrefersDark(window),
+    });
+  }
+
+  function setDarkFromSettings(enabled) {
+    state.darkEnabled = enabled;
+    try {
+      if (typeof sessionStorage !== "undefined" && sessionStorage?.setItem) {
+        sessionStorage.setItem("__pdm_viewer_dark", String(state.darkEnabled));
+      }
+    } catch {
+      /* ignore */
+    }
+    applyFilter();
+    syncChrome();
+    syncControls();
+  }
+
+  /* Follow the OS switching light/dark live while "Follow system theme" is on. */
+  function watchSystemTheme() {
+    let query = null;
+    try {
+      query =
+        typeof window.matchMedia === "function"
+          ? window.matchMedia("(prefers-color-scheme: dark)")
+          : null;
+    } catch {
+      query = null;
+    }
+    if (!query || typeof query.addEventListener !== "function") return;
+    query.addEventListener("change", () => {
+      getSyncState(["active", "followSystemTheme"]).then((stored) => {
+        if (stored.followSystemTheme === true) setDarkFromSettings(resolveDarkSetting(stored));
+      });
+    });
   }
 
   function getSyncState(keys) {

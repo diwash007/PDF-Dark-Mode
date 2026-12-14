@@ -176,6 +176,13 @@ function buildContext(billing, opts = {}) {
     },
   };
   if (opts.navigator) context.navigator = opts.navigator;
+  if (opts.systemDark !== undefined) {
+    context.window.matchMedia = (query) => ({
+      matches: query === "(prefers-color-scheme: dark)" && opts.systemDark === true,
+      addEventListener() {},
+      removeEventListener() {},
+    });
+  }
   context.globalThis = context;
   context.window.document = documentStub;
 
@@ -439,6 +446,55 @@ async function main() {
     });
     await getById("shortcutHint").dispatch("click", clickEvent());
     assert.deepEqual(tabsCreated.map((t) => t.url), ["edge://extensions/shortcuts"]);
+  }
+
+  /* -------------------------------------------------- follow system theme */
+
+  {
+    // Following a dark system: on, even though the stored switch is off.
+    const { getById, syncWrites } = await run(null, "follow-dark", {
+      syncExtra: { active: false, followSystemTheme: true },
+      systemDark: true,
+    });
+    assert.equal(getById("followSystemToggle").checked, true);
+    assert.equal(getById("toggleStateLabel").textContent, "Dark mode on · system");
+
+    // Switching by hand leaves follow mode, in a single write.
+    await getById("toggle").dispatch("click");
+    assert.equal(getById("toggleStateLabel").textContent, "Dark mode off");
+    assert.equal(getById("followSystemToggle").checked, false);
+    assert.ok(
+      syncWrites.some((w) => w.followSystemTheme === false && w.active === false),
+      "manual toggle must save followSystemTheme:false and the new state together"
+    );
+  }
+
+  {
+    // Turning follow mode on and off from the Essential tab.
+    const { getById, syncWrites } = await run(null, "follow-switch", {
+      syncExtra: { active: true },
+      systemDark: false,
+    });
+    const follow = getById("followSystemToggle");
+    assert.equal(follow.checked, false, "off by default");
+    assert.equal(getById("toggleStateLabel").textContent, "Dark mode on");
+
+    follow.checked = true;
+    await follow.dispatch("change");
+    assert.ok(syncWrites.some((w) => w.followSystemTheme === true));
+    assert.equal(
+      getById("toggleStateLabel").textContent,
+      "Dark mode off · system",
+      "a light system means dark mode off while following"
+    );
+
+    follow.checked = false;
+    await follow.dispatch("change");
+    assert.ok(
+      syncWrites.some((w) => w.followSystemTheme === false && w.active === false),
+      "leaving follow mode keeps what the user currently sees"
+    );
+    assert.equal(getById("toggleStateLabel").textContent, "Dark mode off");
   }
 
   console.log("popup-smoke: popup.js initialises cleanly for free and Pro, all ids resolve");

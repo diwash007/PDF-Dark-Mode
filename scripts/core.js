@@ -336,6 +336,42 @@
     return true;
   }
 
+  /* ---------------------------------------------------------- system theme */
+
+  /**
+   * Is dark mode on? Normally the stored `active` switch. With "Follow system
+   * theme" on, it is whatever the browser reports through prefers-color-scheme,
+   * which follows the OS (e.g. Windows dark mode) unless the user forced the
+   * browser itself to light or dark.
+   *
+   * @param {object} input
+   * @param {boolean} input.active             stored global on/off switch
+   * @param {boolean} input.followSystemTheme  "Follow system theme" setting
+   * @param {boolean} input.systemDark         from systemPrefersDark()
+   */
+  function resolveActive(input) {
+    const opts = input || {};
+    if (opts.followSystemTheme === true) return opts.systemDark === true;
+    return opts.active !== false;
+  }
+
+  /*
+   * Does the browser prefer a dark color scheme? Needs a window: the service
+   * worker has no matchMedia, so there it is always false — pages decide.
+   */
+  function systemPrefersDark(win) {
+    const target = win || globalThis;
+    try {
+      return Boolean(
+        target &&
+          typeof target.matchMedia === "function" &&
+          target.matchMedia("(prefers-color-scheme: dark)").matches
+      );
+    } catch {
+      return false;
+    }
+  }
+
   /* --------------------------------------------------------------- overlay */
 
   function resolveMode(mode, isPro) {
@@ -517,6 +553,8 @@
     isAmbiguousPdfUrl,
     buildPolicy,
     shouldPaint,
+    resolveActive,
+    systemPrefersDark,
     resolveMode,
     normalizeArea,
     buildOverlayStyles,
