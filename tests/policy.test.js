@@ -242,4 +242,29 @@ check("review eligibility requires 7 days and 5 applies", () => {
   assert.equal(core.isReviewEligible({ installedAt: eightDaysAgo }, 5, now), true, "eligible reader");
 });
 
+check("follow system theme: dark mode comes from the system only while it is on", () => {
+  assert.equal(core.resolveActive({ active: true }), true);
+  assert.equal(core.resolveActive({ active: false }), false);
+  assert.equal(core.resolveActive({}), true, "a missing switch means on");
+  assert.equal(core.resolveActive({ active: false, followSystemTheme: true, systemDark: true }), true);
+  assert.equal(core.resolveActive({ active: true, followSystemTheme: true, systemDark: false }), false);
+  assert.equal(
+    core.resolveActive({ active: true, followSystemTheme: false, systemDark: false }),
+    true,
+    "with follow mode off the system theme is ignored"
+  );
+
+  const win = (dark) => ({
+    matchMedia: (query) => ({ matches: query === "(prefers-color-scheme: dark)" && dark }),
+  });
+  assert.equal(core.systemPrefersDark(win(true)), true);
+  assert.equal(core.systemPrefersDark(win(false)), false);
+  assert.equal(core.systemPrefersDark({}), false, "no matchMedia (service worker) means false");
+  assert.equal(
+    core.systemPrefersDark({ matchMedia: () => { throw new Error("boom"); } }),
+    false,
+    "a throwing matchMedia must not break rendering"
+  );
+});
+
 console.log(`policy: ${passed} assertions passed`);

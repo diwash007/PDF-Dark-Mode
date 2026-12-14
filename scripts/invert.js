@@ -41,6 +41,7 @@
     "siteOverlayAreas",
     "showDock",
     "replaceOriginalTab",
+    "followSystemTheme",
   ];
 
   function isContextAlive() {
@@ -118,11 +119,18 @@
     const entitlement = core.getEntitlement(state.billing);
     const policy = core.buildPolicy(href, state.siteRules || {}, entitlement);
     const isPdf = policy.requiresPdfEmbed ? core.isPdfDocument() : false;
+    const systemDark = core.systemPrefersDark(window);
+    const active = core.resolveActive({
+      active: state.active,
+      followSystemTheme: state.followSystemTheme,
+      systemDark,
+    });
+    rememberSystemTheme(state, systemDark);
 
     const visible = core.shouldPaint({
       shouldInject: policy.shouldInject,
       requiresPdfEmbed: policy.requiresPdfEmbed,
-      active: state.active !== false,
+      active,
       pageEnabled: isPageEnabled(),
       isPdf,
     });
@@ -132,14 +140,14 @@
 
       // The URL mentions a PDF but no viewer is on the page yet — it may still be
       // loading. Watch briefly rather than giving up or darkening blindly.
-      if (policy.shouldInject && policy.requiresPdfEmbed && !isPdf && state.active !== false) {
+      if (policy.shouldInject && policy.requiresPdfEmbed && !isPdf && active) {
         watchForEmbed();
       }
 
       // Keep the dock while the page is merely toggled off, so the user can turn
       // it back on; drop it entirely when this is not a PDF or the extension is off.
       const dockStillUseful =
-        policy.shouldInject && state.active !== false && (!policy.requiresPdfEmbed || isPdf);
+        policy.shouldInject && active && (!policy.requiresPdfEmbed || isPdf);
       installDock(dockStillUseful && state.showDock !== false);
       return;
     }
@@ -166,6 +174,65 @@
       })
     );
   }
+
+  /* --------------------------------------------------------- system theme */
+
+  /*
+   * The worker cannot see prefers-color-scheme, so pages tell it what the
+   * system theme is. The keyboard shortcut uses this to flip what the user
+   * actually sees while "Follow system theme" is on. Written only on change.
+   */
+  function rememberSystemTheme(state, systemDark) {
+    if (state.followSystemTheme !== true) return;
+    const theme = systemDark ? "dark" : "light";
+    if (window.__pdfDarkModeSystemTheme === theme) return;
+    window.__pdfDarkModeSystemTheme = theme;
+    if (!isContextAlive()) return;
+    try {
+      chrome.storage?.local?.set?.({ systemTheme: theme });
+    } catch {
+      /* context invalidated */
+    }
+  }
+
+  /*
+   * Re-render when the OS (or browser) switches between light and dark, e.g.
+   * Windows' scheduled switch at sunset. Replaces the handler an earlier
+   * injection left behind, so there is only ever one.
+   */
+  (function watchSystemTheme() {
+    let query = null;
+    try {
+      query =
+        typeof window.matchMedia === "function"
+          ? window.matchMedia("(prefers-color-scheme: dark)")
+          : null;
+    } catch {
+      query = null;
+    }
+    if (!query || typeof query.addEventListener !== "function") return;
+
+    const previous = window.__pdfDarkModeSchemeWatch;
+    if (previous) {
+      try {
+        previous.query.removeEventListener("change", previous.handler);
+      } catch {
+        /* ignore */
+      }
+    }
+
+    const handler = () => {
+      if (isContextAlive()) {
+        safeStorageGet(SETTINGS_KEYS, (fresh) => {
+          render(fresh);
+        });
+      } else {
+        render(currentSettings);
+      }
+    };
+    query.addEventListener("change", handler);
+    window.__pdfDarkModeSchemeWatch = { query, handler };
+  })();
 
   /* ------------------------------------------------------- embed watching */
 

@@ -28,7 +28,19 @@ const RENDER_KEYS = [
   "overlayAreaSettings",
   "siteOverlayAreas",
   "showDock",
+  "followSystemTheme",
 ];
+
+/*
+ * Tab listeners skip injecting while dark mode is switched off. With "Follow
+ * system theme" on, the worker cannot know (no prefers-color-scheme here), so
+ * it always injects and the page decides.
+ */
+const SKIP_CHECK_KEYS = ["active", "followSystemTheme", "siteRules", "billing"];
+
+function isSwitchedOff(active, followSystemTheme) {
+  return active === false && followSystemTheme !== true;
+}
 
 const SYNC_DEFAULTS = {
   active: true,
@@ -37,6 +49,8 @@ const SYNC_DEFAULTS = {
   mode: "dark",
   siteRules: {},
   showDock: true,
+  // followSystemTheme is deliberately absent: missing means off, and a default
+  // would cost every existing user a sync write.
   billing: core.defaultBilling(),
   // Review flywheel state. Backfilled as "installed now" for existing users so
   // they qualify on activity no earlier than 7 days later — never instantly.
@@ -61,8 +75,8 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 
   updateFileAccessBadge(tabId, tab.url);
 
-  chrome.storage.sync.get(["active", "siteRules", "billing"], ({ active, siteRules, billing }) => {
-    if (active === false) return;
+  chrome.storage.sync.get(SKIP_CHECK_KEYS, ({ active, followSystemTheme, siteRules, billing }) => {
+    if (isSwitchedOff(active, followSystemTheme)) return;
 
     const policy = core.buildPolicy(tab.url, siteRules || {}, core.getEntitlement(billing));
     if (!policy.shouldInject) return;
@@ -85,8 +99,8 @@ chrome.tabs.onActivated.addListener(({ tabId } = {}) => {
     // onUpdated will handle script injection once the DOM is fully loaded.
     if (tab.status === "loading") return;
 
-    chrome.storage.sync.get(["active", "siteRules", "billing"], ({ active, siteRules, billing }) => {
-      if (active === false) return;
+    chrome.storage.sync.get(SKIP_CHECK_KEYS, ({ active, followSystemTheme, siteRules, billing }) => {
+      if (isSwitchedOff(active, followSystemTheme)) return;
 
       const policy = core.buildPolicy(tab.url, siteRules || {}, core.getEntitlement(billing));
       if (!policy.shouldInject) return;
@@ -178,7 +192,19 @@ chrome.commands.onCommand.addListener((command) => {
   if (command !== "run-dark-mode") return;
 
   recordAnalyticsEvent("shortcutToggles");
-  chrome.storage.sync.get("active", ({ active }) => {
+  chrome.storage.sync.get(["active", "followSystemTheme"], ({ active, followSystemTheme }) => {
+    if (followSystemTheme === true) {
+      // Switching by hand leaves "Follow system theme". Flip what the user sees
+      // now, which open pages reported as the system theme (see invert.js).
+      chrome.storage.local.get("systemTheme", ({ systemTheme } = {}) => {
+        const showingDark = core.resolveActive({
+          followSystemTheme: true,
+          systemDark: systemTheme === "dark",
+        });
+        chrome.storage.sync.set({ followSystemTheme: false, active: !showingDark });
+      });
+      return;
+    }
     // active defaults to true, so an undefined value toggles to false.
     chrome.storage.sync.set({ active: active === false });
     // No explicit re-render here: the storage change below fans out to every tab,

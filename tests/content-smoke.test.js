@@ -120,11 +120,15 @@ function inject({
   contentType = "text/html",
   preloadedCore = false,
   sessionStorage = null,
+  systemDark = undefined,
 }) {
   const { document, body } = makeDom({ embeds, contentType });
   const messages = [];
   const errors = [];
   const openedWindows = [];
+  const localWrites = [];
+  const schemeListeners = [];
+  let dark = systemDark;
 
   const sessionStore = sessionStorage || {
     _data: {},
@@ -154,7 +158,10 @@ function inject({
         },
         getURL: (p) => `chrome-extension://x/${p}`,
       },
-      storage: { sync: { get: (_keys, cb) => cb(state) } },
+      storage: {
+        sync: { get: (_keys, cb) => cb(state) },
+        local: { set: (items) => { localWrites.push(items); } },
+      },
     },
     MutationObserver: class {
       observe() {}
@@ -177,6 +184,18 @@ function inject({
   };
   context.globalThis = context;
   context.window.document = document;
+  if (systemDark !== undefined) {
+    // prefers-color-scheme, with change events like the real MediaQueryList.
+    context.window.matchMedia = (query) => ({
+      media: query,
+      get matches() { return query === "(prefers-color-scheme: dark)" && dark === true; },
+      addEventListener: (type, fn) => { if (type === "change") schemeListeners.push(fn); },
+      removeEventListener: (type, fn) => {
+        const i = schemeListeners.indexOf(fn);
+        if (i >= 0) schemeListeners.splice(i, 1);
+      },
+    });
+  }
   vm.createContext(context);
 
   if (preloadedCore) {
@@ -192,6 +211,13 @@ function inject({
     errors,
     messages,
     openedWindows,
+    localWrites,
+    schemeListeners,
+    setSystemDark: (value) => {
+      dark = value;
+      schemeListeners.slice().forEach((fn) => fn({ matches: value }));
+    },
+    reinject: () => new vm.Script(invertSrc, { filename: "scripts/invert.js" }).runInContext(context),
     triggerEvent: (type) => document.dispatchEvent(type),
     overlay: () => document.getElementById("darkDiv"),
     tint: () => document.getElementById("tintDiv"),
@@ -243,6 +269,69 @@ check("the global switch off means no overlay and no dock", () => {
   });
   assert.equal(r.overlay(), null);
   assert.equal(r.dock(), null);
+});
+
+check("follow system theme: a dark system turns dark mode on even if the switch is off", () => {
+  const r = inject({
+    href: "https://arxiv.org/pdf/a.pdf",
+    state: legacyUserState({ active: false, followSystemTheme: true }),
+    systemDark: true,
+  });
+  assert.ok(r.overlay(), "system is dark, so the PDF is darkened");
+  assert.ok(r.dock(), "dock shows while dark mode is on");
+  assert.deepEqual(
+    r.localWrites.map((w) => w.systemTheme),
+    ["dark"],
+    "the page reports the system theme once for the worker's shortcut"
+  );
+});
+
+check("follow system theme: a light system turns dark mode off even if the switch is on", () => {
+  const r = inject({
+    href: "https://arxiv.org/pdf/a.pdf",
+    state: legacyUserState({ active: true, followSystemTheme: true }),
+    systemDark: false,
+  });
+  assert.equal(r.overlay(), null);
+  assert.equal(r.dock(), null);
+});
+
+check("follow system theme: switching the system theme re-renders live", () => {
+  const r = inject({
+    href: "https://arxiv.org/pdf/a.pdf",
+    state: legacyUserState({ followSystemTheme: true }),
+    systemDark: false,
+  });
+  assert.equal(r.overlay(), null, "starts light");
+  r.setSystemDark(true);
+  assert.ok(r.overlay(), "Windows switched to dark: overlay appears without a reload");
+  r.setSystemDark(false);
+  assert.equal(r.overlay(), null, "and goes away when it switches back");
+  assert.deepEqual(r.localWrites.map((w) => w.systemTheme), ["light", "dark", "light"]);
+});
+
+check("follow system theme: re-injection keeps exactly one system-theme listener", () => {
+  const r = inject({
+    href: "https://arxiv.org/pdf/a.pdf",
+    state: legacyUserState({ followSystemTheme: true }),
+    systemDark: true,
+  });
+  r.reinject();
+  r.reinject();
+  assert.equal(r.schemeListeners.length, 1, "old listeners must be replaced, not stacked");
+});
+
+check("with follow mode off the system theme is ignored", () => {
+  const r = inject({
+    href: "https://arxiv.org/pdf/a.pdf",
+    state: legacyUserState({ active: true }),
+    systemDark: false,
+  });
+  assert.ok(r.overlay(), "switch on, follow off: dark regardless of a light system");
+  r.setSystemDark(true);
+  r.setSystemDark(false);
+  assert.ok(r.overlay(), "system changes do nothing while follow mode is off");
+  assert.deepEqual(r.localWrites, [], "nothing reported while follow mode is off");
 });
 
 check("a non-PDF page is untouched", () => {

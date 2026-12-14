@@ -299,7 +299,60 @@ async function main() {
     assert.equal(calls.executeScript.length, 0, "nothing should inject while switched off");
   }
 
+  {
+    // Follow system theme: the worker can't see the system theme, so it must
+    // inject even with the stored switch off and let the page decide.
+    const { calls, fire } = boot({
+      syncState: { active: false, followSystemTheme: true, siteRules: {} },
+      tabPropsById: { 42: { id: 42, url: "https://arxiv.org/pdf/paper.pdf" } },
+    });
+    await fire("onUpdated", 5, { status: "complete" }, { url: "https://arxiv.org/pdf/a.pdf" });
+    await settle();
+    assert.equal(calls.executeScript.length, 1, "follow mode must inject even when the switch is off");
+    await fire("onActivated", { tabId: 42 });
+    await settle();
+    assert.ok(
+      calls.executeScript.some((c) => c.target?.tabId === 42),
+      "follow mode must inject on tab activation too"
+    );
+  }
+
   /* ------------------------------------------------- keyboard shortcut */
+
+  {
+    // Follow mode + dark system: the shortcut turns dark mode off and leaves follow mode.
+    const { store, fire } = boot({
+      syncState: { active: true, followSystemTheme: true },
+      localState: { systemTheme: "dark" },
+    });
+    await fire("onCommand", "run-dark-mode");
+    await settle();
+    await settle();
+    assert.equal(store.followSystemTheme, false, "pressing the shortcut leaves follow mode");
+    assert.equal(store.active, false, "dark system was showing dark, so the shortcut turns it off");
+  }
+
+  {
+    // Follow mode + light system: the shortcut turns dark mode on.
+    const { store, fire } = boot({
+      syncState: { active: false, followSystemTheme: true },
+      localState: { systemTheme: "light" },
+    });
+    await fire("onCommand", "run-dark-mode");
+    await settle();
+    await settle();
+    assert.deepEqual([store.followSystemTheme, store.active], [false, true]);
+  }
+
+  {
+    // Follow mode, system theme never reported (no PDF rendered yet): nothing
+    // was darkened, so the shortcut turns dark mode on.
+    const { store, fire } = boot({ syncState: { active: false, followSystemTheme: true } });
+    await fire("onCommand", "run-dark-mode");
+    await settle();
+    await settle();
+    assert.deepEqual([store.followSystemTheme, store.active], [false, true]);
+  }
 
   {
     // The headline bug: this used to write active:false and then repaint.
@@ -683,6 +736,21 @@ async function main() {
       1,
       "only the open PDF tab should be re-rendered, not every tab"
     );
+  }
+
+  {
+    const { calls, fire } = boot({ syncState: { active: true, siteRules: {} } });
+    await fire("onChanged", { followSystemTheme: { newValue: true } }, "sync");
+    await settle();
+    await settle();
+    assert.ok(calls.tabsQueried > 0, "turning follow mode on/off must re-render open PDFs");
+  }
+
+  {
+    const { calls, fire } = boot({ syncState: { active: true } });
+    await fire("onChanged", { systemTheme: { newValue: "dark" } }, "local");
+    await settle();
+    assert.equal(calls.tabsQueried, 0, "pages reporting the system theme must not trigger a fan-out");
   }
 
   {

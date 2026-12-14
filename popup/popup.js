@@ -18,6 +18,7 @@ const toggle = document.getElementById("toggle");
 const toggleStateLabel = document.getElementById("toggleStateLabel");
 const shortcutHint = document.getElementById("shortcutHint");
 const showDockToggle = document.getElementById("showDockToggle");
+const followSystemToggle = document.getElementById("followSystemToggle");
 const replaceTabToggle = document.getElementById("replaceTabToggle");
 const fileAccessBanner = document.getElementById("fileAccessBanner");
 const openFileAccessSettingsBtn = document.getElementById("openFileAccessSettingsBtn");
@@ -66,6 +67,7 @@ const reviewNeverBtn = document.getElementById("reviewNeverBtn");
 const footerRateLink = document.getElementById("footerRateLink");
 
 let activeState = true;
+let followSystem = false;
 let currentTab = null;
 let currentHost = "";
 let entitlement = { isPro: false, planName: "Free", billing: defaultBilling() };
@@ -172,11 +174,45 @@ saveAreaBtn.addEventListener("click", async () => {
 
 toggle.addEventListener("click", () => {
   activeState = !activeState;
+  if (followSystem) {
+    // Switching by hand leaves "Follow system theme".
+    followSystem = false;
+    if (followSystemToggle) followSystemToggle.checked = false;
+    persistSyncValues({ followSystemTheme: false, active: activeState });
+  } else {
+    persistSyncValue("active", activeState);
+  }
   renderToggleState();
-  persistSyncValue("active", activeState);
   applyPreviewFromControls();
   sendAnalyticsEvent("iconToggles");
 });
+
+if (followSystemToggle) {
+  followSystemToggle.addEventListener("change", () => {
+    followSystem = followSystemToggle.checked;
+    if (followSystem) {
+      activeState = core.systemPrefersDark(window);
+      rememberSystemTheme();
+      persistSyncValue("followSystemTheme", true);
+    } else {
+      // Keep what the user sees now as the manual setting.
+      persistSyncValues({ followSystemTheme: false, active: activeState });
+    }
+    renderToggleState();
+    applyPreviewFromControls();
+  });
+}
+
+/* The worker can't see prefers-color-scheme; the shortcut reads this instead. */
+function rememberSystemTheme() {
+  try {
+    chrome.storage?.local?.set?.({
+      systemTheme: core.systemPrefersDark(window) ? "dark" : "light",
+    });
+  } catch {
+    /* best effort */
+  }
+}
 
 showDockToggle.addEventListener("change", () => {
   persistSyncValue("showDock", showDockToggle.checked);
@@ -365,8 +401,12 @@ function renderToggleState() {
   toggle.classList.toggle("is-on", activeState);
   toggle.classList.toggle("is-off", !activeState);
   if (toggleStateLabel) {
-    toggleStateLabel.textContent = activeState ? "Dark mode on" : "Dark mode off";
+    const label = activeState ? "Dark mode on" : "Dark mode off";
+    toggleStateLabel.textContent = followSystem ? `${label} · system` : label;
   }
+  toggle.title = followSystem
+    ? "Following your system theme. Click to switch dark mode by hand."
+    : "";
 }
 
 /*
@@ -459,6 +499,7 @@ async function initializePopup() {
     "showDock",
     "replaceOriginalTab",
     "reviewNudge",
+    "followSystemTheme",
   ]);
 
   entitlement = getEntitlement(syncState.billing);
@@ -466,7 +507,14 @@ async function initializePopup() {
   slider.value = syncState.strength || 255;
   contrastSlider.value = syncState.contrast || 100;
   modeSelect.value = enforceAllowedMode(syncState.mode || "dark");
-  activeState = syncState.active !== false;
+  followSystem = syncState.followSystemTheme === true;
+  if (followSystemToggle) followSystemToggle.checked = followSystem;
+  activeState = core.resolveActive({
+    active: syncState.active,
+    followSystemTheme: followSystem,
+    systemDark: core.systemPrefersDark(window),
+  });
+  if (followSystem) rememberSystemTheme();
   showDockToggle.checked = syncState.showDock !== false;
   if (replaceTabToggle) replaceTabToggle.checked = Boolean(syncState.replaceOriginalTab);
   renderToggleState();
@@ -724,6 +772,17 @@ function clearSiteRule(host) {
         }
         resolve();
       });
+    });
+  });
+}
+
+function persistSyncValues(values) {
+  return new Promise((resolve) => {
+    chrome.storage.sync.set(values, () => {
+      if (chrome.runtime.lastError) {
+        console.error("PDF Dark Mode: failed to save settings", chrome.runtime.lastError);
+      }
+      resolve();
     });
   });
 }
