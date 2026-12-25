@@ -35,10 +35,11 @@ function findChrome() {
 
 /* ------------------------------------------------------------- fixtures */
 
-function buildPdf() {
+function buildPdf(pageCount = 1) {
   const objects = [
     "<</Type/Catalog/Pages 2 0 R>>",
-    "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+    // The same page object repeated is enough for a multi-page document.
+    `<</Type/Pages/Kids[${Array(pageCount).fill("3 0 R").join(" ")}]/Count ${pageCount}>>`,
     "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R" +
       "/Resources<</Font<</F1 5 0 R>>>>>>",
     null, // stream, built below
@@ -65,9 +66,14 @@ function buildPdf() {
   return Buffer.from(pdf, "latin1");
 }
 
-function startServer(pdf) {
+function startServer(pdf, longPdf) {
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
+    if (url.pathname === "/long.pdf") {
+      res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": longPdf.length });
+      res.end(longPdf);
+      return;
+    }
     if (url.pathname.endsWith(".pdf") || url.searchParams.get("file")?.endsWith(".pdf")) {
       res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": pdf.length });
       res.end(pdf);
@@ -147,7 +153,7 @@ async function main() {
   }
 
   const pdf = buildPdf();
-  const { server, port: httpPort } = await startServer(pdf);
+  const { server, port: httpPort } = await startServer(pdf, buildPdf(12));
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "pdm-profile-"));
   const debugPort = 9333 + Math.floor(Math.random() * 400);
 
@@ -511,6 +517,71 @@ async function main() {
       );
 
       await cdp.send("Target.closeTarget", { targetId: popup.targetId }).catch(() => {});
+    }
+
+    /* ------------------------- full dark viewer: continue where you left off */
+
+    if (extensionId) {
+      const viewerUrl =
+        `chrome-extension://${extensionId}/viewer/viewer.html?pdf=` +
+        encodeURIComponent(`http://127.0.0.1:${httpPort}/long.pdf`);
+      const READ =
+        "({ page: Number(document.getElementById('pageInput').value)," +
+        " top: Math.round(document.getElementById('pages').scrollTop)," +
+        " count: document.getElementById('pageCount').textContent, hash: location.hash })";
+      const scrollTo = (top) => `document.getElementById('pages').scrollTop = ${top}`;
+
+      // Open the viewer, optionally act in it, report where it is, close it.
+      const visit = async (url, action, reload) => {
+        const tab = await openTab(url);
+        const run = async (expression) =>
+          (await cdp.send("Runtime.evaluate", { expression, returnByValue: true }, tab.sessionId))
+            .result?.value;
+        const opened = await run(READ);
+        if (action) await run(action);
+        await sleep(1000);
+        if (reload) {
+          await run("location.reload()");
+          await sleep(2500);
+        }
+        const left = await run(READ);
+        await cdp.send("Target.closeTarget", { targetId: tab.targetId }).catch(() => {});
+        await sleep(300);
+        return { opened, left };
+      };
+      const near = (a, b) => Math.abs(a - b) <= 3;
+
+      const first = await visit(viewerUrl, scrollTo(5000));
+      record(
+        "viewer: a new document starts at the top",
+        first.opened?.page === 1 && first.opened.top === 0 && first.opened.count === "12",
+        JSON.stringify(first)
+      );
+      const second = await visit(viewerUrl);
+      const third = await visit(viewerUrl);
+      record(
+        "viewer: reopening resumes the exact position, without drift",
+        first.left?.page > 1 &&
+          second.opened?.page === first.left.page &&
+          near(second.opened.top, first.left.top) &&
+          near(third.opened?.top, first.left.top),
+        JSON.stringify({ first, second, third })
+      );
+      const explicit = await visit(`${viewerUrl}#page=2`, scrollTo(7000), true);
+      record(
+        "viewer: #page=N wins once, then a reload keeps the newer position",
+        explicit.opened?.page === 2 &&
+          explicit.opened.hash === "" &&
+          near(explicit.left?.top, 7000),
+        JSON.stringify(explicit)
+      );
+      await visit(viewerUrl, scrollTo(0));
+      const reset = await visit(viewerUrl);
+      record(
+        "viewer: scrolling back to the start is remembered too",
+        reset.opened?.page === 1 && reset.opened.top === 0,
+        JSON.stringify(reset)
+      );
     }
 
     /* ------------------------------------------------------------ report */

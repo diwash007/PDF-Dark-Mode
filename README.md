@@ -33,6 +33,7 @@ I had to read a bunch of PDFs at night during exams. Black text on a white backg
 - Adjustable darkness strength
 - Adjustable contrast
 - Core PDF dark reading experience
+- Continue where you left off in the full dark viewer
 
 ### Pro Features
 
@@ -63,6 +64,10 @@ Current analytics functionality is:
 - local-only
 - stored on-device
 - not sent to external servers
+
+To reopen a PDF where you left off, the full dark viewer stores the address and
+last reading position of up to 200 recent PDFs on your device. This is never
+sent anywhere.
 
 The extension makes network requests only when you activate or revalidate a
 license: `api.pdf-dark.com`. There are no analytics endpoints,

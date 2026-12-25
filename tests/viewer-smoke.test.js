@@ -50,6 +50,28 @@ assert.equal(
   "viewer/viewer.html?pdf=" + encodeURIComponent("https://x.com/a.pdf")
 );
 
+/* -------------------------------------------------- reading positions */
+
+{
+  const url = "https://x.com/a.pdf?id=1";
+  const saved = viewer.updateReadingPositions(undefined, url + "#page=3", { page: 7, offset: 0.4 }, 100);
+  assert.deepEqual({ ...viewer.findReadingPosition(saved, url, 10) }, { page: 7, offset: 0.4 });
+  assert.equal(viewer.findReadingPosition(saved, "https://x.com/a.pdf?id=2", 10), null);
+  assert.equal(viewer.findReadingPosition(saved, url, 6), null, "document got shorter");
+  assert.equal(viewer.findReadingPosition(undefined, url, 10), null);
+  assert.equal(viewer.findReadingPosition({ [url]: { page: "x" } }, url, 10), null);
+
+  const cleared = viewer.updateReadingPositions(saved, url, null, 200);
+  assert.equal(Object.keys(cleared).length, 0, "back at the start forgets the document");
+
+  let many = saved;
+  for (let i = 0; i < viewer.MAX_READING_POSITIONS; i += 1) {
+    many = viewer.updateReadingPositions(many, `https://x.com/${i}.pdf`, { page: 2, offset: 0 }, 200 + i);
+  }
+  assert.equal(Object.keys(many).length, viewer.MAX_READING_POSITIONS);
+  assert.equal(viewer.findReadingPosition(many, url, 10), null, "oldest entry is dropped");
+}
+
 /* -------------------------------------------------- file name + title */
 
 assert.equal(viewer.fileNameOf("https://x.com/a.pdf"), "a.pdf");

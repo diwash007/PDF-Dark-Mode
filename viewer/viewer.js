@@ -20,6 +20,8 @@
   // view reads as 100%.
   const DEFAULT_SCALE = 1.24;
   const DEFAULT_VIEWER_THEME = "charcoal";
+  // Documents whose reading position is remembered; the oldest drop off.
+  const MAX_READING_POSITIONS = 200;
 
   const BACKGROUND_THEMES = [
     { id: "charcoal", name: "Charcoal", bg: "#111827", chrome: "#1f2937", isPro: false },
@@ -48,6 +50,36 @@
       /* ignore */
     }
     return 1;
+  }
+
+  /* Same document regardless of any #page=… fragment on its URL. */
+  function readingPositionKey(pdfUrl) {
+    return String(pdfUrl || "").split("#")[0];
+  }
+
+  /*
+   * Returns a new map with this document's position recorded. A null position
+   * (reader is back at the very start) forgets the document.
+   */
+  function updateReadingPositions(positions, pdfUrl, position, now = Date.now()) {
+    const next = { ...(positions || {}) };
+    const key = readingPositionKey(pdfUrl);
+    if (!key) return next;
+    delete next[key];
+    if (position) next[key] = { ...position, updatedAt: now };
+    return Object.fromEntries(
+      Object.entries(next)
+        .sort(([, a], [, b]) => (b?.updatedAt || 0) - (a?.updatedAt || 0))
+        .slice(0, MAX_READING_POSITIONS)
+    );
+  }
+
+  /* The saved position for a document, or null when absent or no longer valid. */
+  function findReadingPosition(positions, pdfUrl, totalPages) {
+    const saved = positions?.[readingPositionKey(pdfUrl)];
+    if (!saved || !Number.isInteger(saved.page)) return null;
+    if (saved.page < 1 || saved.page > totalPages) return null;
+    return { page: saved.page, offset: clampNumber(saved.offset, 0, 1, 0) };
   }
 
   function viewerUrlFor(pdfUrl) {
@@ -501,6 +533,10 @@
     BACKGROUND_THEMES,
     parsePdfParam,
     parsePageParam,
+    MAX_READING_POSITIONS,
+    readingPositionKey,
+    updateReadingPositions,
+    findReadingPosition,
     viewerUrlFor,
     isPdfMagic,
     buildViewerFilter,
@@ -619,6 +655,12 @@
     initialPage: parsePageParam(
       typeof window !== "undefined" ? (window.location.hash || window.location.search) : ""
     ),
+    // An explicit #page=N (even page 1) wins over the remembered position.
+    hasExplicitPage: /[#?&]page=\d+/i.test(window.location.hash || window.location.search || ""),
+    resumePosition: null,
+    // Nothing is saved until the initial position has been applied, so a
+    // half-loaded document can never overwrite the remembered one.
+    positionReady: false,
   };
 
   boot();
@@ -822,6 +864,7 @@
         spyTimer = setTimeout(() => {
           spyTimer = null;
           updateVisiblePage();
+          persistReadingPosition();
         }, 120);
       });
       pagesEl.addEventListener("mouseup", () => {
@@ -1007,6 +1050,7 @@
       state.pageCount = state.pdf.numPages;
       state.visiblePage = 1;
       persistViewerSession();
+      if (!state.hasExplicitPage) state.resumePosition = await loadReadingPosition();
       await refreshSettings();
       initThumbnails();
       await loadOutline();
@@ -1568,7 +1612,7 @@
     const targetPage =
       state.initialPage > 1 && state.initialPage <= state.pageCount
         ? state.initialPage
-        : state.visiblePage || 1;
+        : state.resumePosition?.page || state.visiblePage || 1;
 
     try {
       clearPages();
@@ -1629,11 +1673,19 @@
       if (state.initialPage > 1 && state.initialPage <= state.pageCount) {
         scrollToPage(state.initialPage);
         state.initialPage = 0;
+      } else if (state.resumePosition) {
+        applyReadingPosition(state.resumePosition);
+        state.resumePosition = null;
       } else if (hadPages && pagesEl.scrollHeight > 0 && prevScrollHeight > 0) {
         pagesEl.scrollTop = prevCenter * pagesEl.scrollHeight - pagesEl.clientHeight / 2;
       }
       updateVisiblePage();
       syncChrome();
+      if (!state.positionReady) {
+        state.positionReady = true;
+        dropPageFromUrl();
+        persistReadingPosition();
+      }
 
       // Render pages radiating outward from the visible page.
       const renderOrder = buildRenderOrder(state.visiblePage, state.pageCount);
@@ -2105,6 +2157,79 @@
       syncActiveThumbnail(clamped);
       persistViewerSession();
     }
+  }
+
+  /*
+   * Reading position = the page under the middle of the viewport, plus how far
+   * down that page the middle sits. Storing a fraction keeps it valid at any
+   * zoom or window size. Null at the very start (nothing to resume).
+   */
+  function currentReadingPosition() {
+    if (pagesEl.scrollTop < 1) return null;
+    const target = pagesEl.querySelector(`.page-container[data-page="${state.visiblePage}"]`);
+    if (!target || !target.offsetHeight) return null;
+    const middle = pagesEl.scrollTop + pagesEl.clientHeight / 2;
+    return {
+      page: state.visiblePage,
+      offset: clampNumber((middle - target.offsetTop) / target.offsetHeight, 0, 1, 0),
+    };
+  }
+
+  function applyReadingPosition({ page, offset }) {
+    const target = pagesEl.querySelector(`.page-container[data-page="${page}"]`);
+    if (!target) return;
+    pagesEl.scrollTop =
+      target.offsetTop + offset * target.offsetHeight - pagesEl.clientHeight / 2;
+  }
+
+  /*
+   * #page=N is a one-time jump. Left in the URL it would drag the reader back
+   * to page N on every reload.
+   */
+  function dropPageFromUrl() {
+    if (!/[#&]page=\d+/i.test(window.location.hash || "")) return;
+    try {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function loadReadingPosition() {
+    return new Promise((resolve) => {
+      try {
+        if (!isContextAlive() || !chrome.storage?.local) return resolve(null);
+        chrome.storage.local.get(["readingPositions"], (res) => {
+          if (chrome.runtime?.lastError) return resolve(null);
+          resolve(findReadingPosition(res?.readingPositions, state.pdfUrl, state.pageCount));
+        });
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  let positionTimer = null;
+  function persistReadingPosition() {
+    if (!state.positionReady) return;
+    if (positionTimer) clearTimeout(positionTimer);
+    positionTimer = setTimeout(() => {
+      positionTimer = null;
+      // Pages are briefly absent while a zoom change rebuilds them.
+      if (!pagesEl.querySelector(".page-container")) return;
+      if (!isContextAlive() || !chrome.storage?.local) return;
+      try {
+        const position = currentReadingPosition();
+        chrome.storage.local.get(["readingPositions"], (res) => {
+          if (chrome.runtime?.lastError) return;
+          chrome.storage.local.set({
+            readingPositions: updateReadingPositions(res?.readingPositions, state.pdfUrl, position),
+          });
+        });
+      } catch {
+        /* ignore */
+      }
+    }, 250);
   }
 
   function stepZoom(factor) {
